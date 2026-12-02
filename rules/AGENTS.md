@@ -67,8 +67,9 @@ When authoring or editing architecture documents, customer readouts, PRDs, ADRs,
 
 ## 4. Skill Discovery & Routing
 
-Check the **catalog** skill (`~/.gemini/config/skills/catalog/SKILL.md`, `~/.claude/skills/catalog/SKILL.md`, or `~/.codex/skills/catalog/SKILL.md`) whenever a task involves specialized domain workflows (Sovereign Cloud/Terraform, ADK agents, interactive HTML docs, Gemini image generation, codelabs, or ADR management). Attach Cluster 2 JIT skills or Cluster 3 packs via:
+Check the **catalog** skill (in your harness global skills directory) or run `fde-sync --list` whenever a task involves specialized domain workflows (Sovereign Cloud/Terraform, ADK agents, interactive HTML docs, Gemini image generation, codelabs, ADR management, or local overlay packs). Attach JIT skills or packs via:
 ```bash
-python3 ~/.gemini/config/skills/sync/scripts/sync_skills.py --project . --skills <skill-name>
+fde-sync --project . --pack <pack-name>     # project-scoped (auto-excluded in .git/info/exclude)
+fde-sync --global --pack <pack-name>        # global on-demand (when local symlinks are unwanted)
 ```
-Use the same script from the Claude Code or OpenAI Codex skill directory when that is the active harness. Attach only what the current task needs, and run `--detach <skill-name>` (or `--detach all`) once the work is done to keep the project context lean.
+If the CLI shim is not on PATH, invoke `sync_skills.py` directly from your global sync skill directory. Attach only what the current task needs, and run `--detach-pack` or `--detach all` once the work is done to keep context lean.

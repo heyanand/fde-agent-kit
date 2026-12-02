@@ -6,7 +6,7 @@ description: >-
   LICENSE/CONTRIBUTING/SECURITY templates, internal path/shortlink sanitization,
   and pre-release hygiene gates. Use when open-sourcing code, publishing
   developer samples, or auditing a public GitHub repository. Don't use for
-  strictly internal corp-only docs that will never be exported to GitHub.
+  strictly internal private docs that will never be exported to GitHub.
 ---
 
 # Google Open Source Publishing & Sanitization Standard (`google-oss`)
@@ -96,9 +96,9 @@ git grep -nI -iE "(google3|/google/src|g4d|citc|blaze|moma|buganizer|jetski|goog
 ```
 Also scan for leaked personal hostnames and usernames specific to your environment (e.g. `git grep -nI -i "$USER"`), and treat every match as a blocker until it is removed or replaced with a public URL.
 
-### Rules for Dual On-Corp / Off-Corp Repositories
+### Rules for Public Repositories with Local Overlays
 - **Never hardcode internal filesystem mounts** in tracked manifests or Python scripts.
-- Store corp-only mount paths in a gitignored local override file (`skills.manifest.local.json`) accompanied by a sanitized `skills.manifest.local.example.json` template using generic `/path/to/corp/mount` placeholders.
+- Store machine-local mount paths in a gitignored local override file (`skills.manifest.local.json`) accompanied by a sanitized `skills.manifest.local.example.json` template using generic `/path/to/local/overlay` placeholders.
 - Replace internal shortlinks with public documentation URLs (`https://cloud.google.com/...` or `https://google.github.io/adk-docs/`).
 
 ## Common Rationalizations

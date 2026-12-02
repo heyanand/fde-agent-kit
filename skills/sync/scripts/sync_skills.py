@@ -15,10 +15,10 @@
 """Global & JIT Project Skill Synchronization Engine (sync_skills.py).
 
 Manages global agent skill symlinks across harnesses (Google Antigravity,
-Gemini CLI, Claude Code, OpenAI Codex), auto-detects corp vs. off-corp
-environments via skills.manifest.local.json, prunes dangling symlinks,
-optionally links global AGENTS.md rules, and bootstraps project-scoped JIT
-skills or packs without file duplication.
+Gemini CLI, Claude Code, OpenAI Codex), auto-detects optional mounted skill
+overlays via skills.manifest.local.json, prunes dangling symlinks, optionally
+links global AGENTS.md rules, and bootstraps project-scoped or on-demand global
+JIT skills and packs (local, upstream, or overlay) without file duplication.
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ from typing import Any
 
 
 SKILL_NAME_RE = re.compile(r"^[a-z0-9-]+$")
-# Corp overlay and link names may also use underscores (e.g. fde_charter); still no '/', '..', or leading dot.
+# Overlay and link names may also use underscores (e.g. team_charter); still no '/', '..', or leading dot.
 LINK_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 
 
@@ -54,6 +54,7 @@ MANIFEST_PATH = REPO_ROOT / "skills.manifest.json"
 LOCAL_MANIFEST_PATH = REPO_ROOT / "skills.manifest.local.json"
 SKILLS_DIR = REPO_ROOT / "skills"
 RULES_FILE = REPO_ROOT / "rules" / "AGENTS.md"
+CLI_SHIM_NAME = "fde-sync"
 
 
 def get_global_targets(manifest: dict[str, Any]) -> list[Path]:
@@ -119,24 +120,30 @@ def load_manifest(
         if env_override:
             override_file = Path(env_override)
         else:
-            rel_name = manifest.get("corp_layer", {}).get(
+            rel_name = manifest.get("local_overlay", {}).get(
                 "local_override_file", "skills.manifest.local.json"
             )
             override_file = manifest_path.parent / rel_name
 
     if override_file and override_file.is_file():
         local_data = _read_json(override_file)
-        if isinstance(local_data.get("corp_layer"), dict):
-            merged_corp = dict(manifest.get("corp_layer", {}))
-            merged_corp.update(local_data["corp_layer"])
-            manifest["corp_layer"] = merged_corp
+        if isinstance(local_data.get("local_overlay"), dict):
+            merged_overlay = dict(manifest.get("local_overlay", {}))
+            merged_overlay.update(local_data["local_overlay"])
+            manifest["local_overlay"] = merged_overlay
+        if isinstance(local_data.get("packs"), dict):
+            merged_packs = dict(manifest.get("packs", {}))
+            for pack_name, pack_cfg in local_data["packs"].items():
+                if isinstance(pack_cfg, dict):
+                    merged_packs[pack_name] = pack_cfg
+            manifest["packs"] = merged_packs
     return manifest
 
 
-def is_corp_mounted(manifest: dict[str, Any]) -> bool:
-    corp_cfg = manifest.get("corp_layer", {})
-    check_paths: list[str] = list(corp_cfg.get("mount_check_paths", []))
-    single = corp_cfg.get("mount_check_path")
+def is_overlay_mounted(manifest: dict[str, Any]) -> bool:
+    overlay_cfg = manifest.get("local_overlay", {})
+    check_paths: list[str] = list(overlay_cfg.get("mount_check_paths", []))
+    single = overlay_cfg.get("mount_check_path")
     if single and single not in check_paths:
         check_paths.append(single)
     return any(Path(p).is_dir() for p in check_paths if p)
@@ -147,8 +154,42 @@ def validate_skill_name(skill_name: str) -> bool:
 
 
 def validate_link_name(link_name: str) -> bool:
-    """Looser check for corp overlay and detach names: allows underscores, rejects path syntax."""
+    """Looser check for overlay and detach names: allows underscores, rejects path syntax."""
     return bool(LINK_NAME_RE.match(link_name))
+
+
+def _extract_overlay_entries(items: Any) -> dict[str, Path]:
+    """Return validated {name: Path} mapping from a local_overlay skill list."""
+    mapping: dict[str, Path] = {}
+    if not isinstance(items, list):
+        return mapping
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name", ""))
+        raw_path = item.get("path")
+        if validate_link_name(name) and isinstance(raw_path, str) and raw_path.strip():
+            mapping[name] = Path(raw_path).expanduser()
+    return mapping
+
+
+def get_overlay_global_skills(manifest: dict[str, Any] | None) -> dict[str, Path]:
+    if not manifest:
+        return {}
+    return _extract_overlay_entries(manifest.get("local_overlay", {}).get("skills", []))
+
+
+def get_overlay_jit_skills(manifest: dict[str, Any] | None) -> dict[str, Path]:
+    if not manifest:
+        return {}
+    return _extract_overlay_entries(manifest.get("local_overlay", {}).get("jit_skills", []))
+
+
+def get_overlay_skill_map(manifest: dict[str, Any] | None) -> dict[str, Path]:
+    """Return combined mapping of all registered local overlay skills (global + JIT)."""
+    combined = get_overlay_global_skills(manifest)
+    combined.update(get_overlay_jit_skills(manifest))
+    return combined
 
 
 def find_upstream_source(
@@ -212,8 +253,8 @@ def resolve_skill_source(
     auto_pull: bool = False,
     dry_run: bool = False,
 ) -> Path | None:
-    """Resolve a skill directory from repo skills/ or upstream cache (auto-pulling if configured)."""
-    if not validate_skill_name(skill_name):
+    """Resolve a skill directory from repo skills/, upstream cache, or local overlay."""
+    if not validate_link_name(skill_name):
         return None
     local_candidate = SKILLS_DIR / skill_name
     if (local_candidate / "SKILL.md").is_file():
@@ -227,6 +268,13 @@ def resolve_skill_source(
     if (upstream_candidate / "SKILL.md").is_file():
         return upstream_candidate
 
+    overlay_map = get_overlay_skill_map(manifest)
+    if skill_name in overlay_map:
+        overlay_candidate = overlay_map[skill_name]
+        if (overlay_candidate / "SKILL.md").is_file():
+            return overlay_candidate
+        return None
+
     if auto_pull and manifest:
         upstream_info = find_upstream_source(skill_name, manifest)
         if upstream_info:
@@ -234,6 +282,48 @@ def resolve_skill_source(
             if pull_single_upstream_skill(repo, ref, skill_name, cache_dir, dry_run=dry_run):
                 return upstream_candidate
     return None
+
+
+def parse_skill_paths(raw_paths: list[str]) -> list[tuple[str, Path]]:
+    """Parse --skill-path entries ('/path/to/skill' or 'link_name=/path/to/skill')."""
+    pairs: list[tuple[str, Path]] = []
+    for raw in raw_paths:
+        entry = raw.strip()
+        if not entry:
+            continue
+        if "=" in entry:
+            name, path_str = entry.split("=", 1)
+            name = name.strip()
+            path = Path(path_str.strip()).expanduser()
+        else:
+            path = Path(entry).expanduser()
+            name = path.name
+        if not validate_link_name(name):
+            sys.exit(
+                f"Error: Invalid skill link name '{name}' from --skill-path '{raw}'. "
+                "Must match ^[a-z0-9][a-z0-9_-]*$ (use name=/path/to/dir to override)."
+            )
+        if not (path / "SKILL.md").is_file():
+            sys.exit(
+                f"Error: Skill directory at '{path}' does not contain SKILL.md."
+            )
+        pairs.append((name, path))
+    return pairs
+
+
+def expand_packs(manifest: dict[str, Any], packs: list[str]) -> list[str]:
+    """Expand pack names into their ordered list of local, upstream, and overlay skills."""
+    packs_cfg = manifest.get("packs", {})
+    expanded: list[str] = []
+    for pack_name in packs:
+        if pack_name not in packs_cfg:
+            valid_packs = ", ".join(sorted(packs_cfg.keys()))
+            sys.exit(f"Error: Unknown pack '{pack_name}'. Valid packs: {valid_packs}")
+        pack = packs_cfg[pack_name]
+        expanded.extend(pack.get("local_skills", []))
+        expanded.extend(pack.get("upstream_skills", []))
+        expanded.extend(pack.get("overlay_skills", []))
+    return expanded
 
 
 def safe_symlink(src: Path, dest: Path, dry_run: bool = False) -> str:
@@ -309,7 +399,11 @@ def sync_global_rules(manifest: dict[str, Any], dry_run: bool = False) -> None:
                 previous = os.readlink(dest)
             except OSError:
                 previous = "?"
-            if Path(previous) != RULES_FILE and dest.resolve() != RULES_FILE.resolve():
+            try:
+                same_target = dest.resolve() == RULES_FILE.resolve()
+            except OSError:
+                same_target = False
+            if Path(previous) != RULES_FILE and not same_target:
                 print(f"  [INFO] Replacing existing symlink {dest} -> {previous}")
         if dest.exists() and not dest.is_symlink():
             backup = dest.with_suffix(dest.suffix + ".bak")
@@ -330,6 +424,22 @@ def sync_global_rules(manifest: dict[str, Any], dry_run: bool = False) -> None:
             print(f"  {prefix}[RULE OK] {dest} (already linked)")
 
 
+def install_cli_shim(bin_dir: Path | None = None, dry_run: bool = False) -> Path:
+    """Install ~/.local/bin/fde-sync symlink pointing to scripts/sync_skills.py."""
+    target_bin_dir = (bin_dir or Path("~/.local/bin")).expanduser()
+    wrapper_script = REPO_ROOT / "scripts" / "sync_skills.py"
+    if not wrapper_script.is_file():
+        wrapper_script = Path(__file__).resolve()
+    dest = target_bin_dir / CLI_SHIM_NAME
+    status = safe_symlink(wrapper_script, dest, dry_run=dry_run)
+    prefix = "[DRY-RUN] " if dry_run else ""
+    if status in ("created", "updated"):
+        print(f"  {prefix}[CLI LINKED] {dest} -> {wrapper_script}")
+    elif status == "unchanged":
+        print(f"  {prefix}[CLI OK] {dest} (already linked)")
+    return dest
+
+
 def sync_global(
     manifest: dict[str, Any],
     prune: bool = False,
@@ -337,7 +447,7 @@ def sync_global(
     dry_run: bool = False,
 ) -> None:
     core_skills: list[str] = manifest.get("clusters", {}).get("core", {}).get("skills", [])
-    corp_mounted = is_corp_mounted(manifest)
+    overlay_mounted = is_overlay_mounted(manifest)
     global_targets = get_global_targets(manifest)
 
     if not dry_run:
@@ -360,15 +470,15 @@ def sync_global(
         elif all(s == "unchanged" for s in statuses):
             print(f"  {prefix}[OK] {skill_name} (already linked)")
 
-    if corp_mounted:
-        corp_skills = manifest.get("corp_layer", {}).get("skills", [])
-        print(f"\n=== Corp Environment Detected: Linking {len(corp_skills)} Corp Skills ===")
-        for item in corp_skills:
+    if overlay_mounted:
+        overlay_skills = manifest.get("local_overlay", {}).get("skills", [])
+        print(f"\n=== Local Overlay Mounted: Linking {len(overlay_skills)} Overlay Skills ===")
+        for item in overlay_skills:
             name = str(item.get("name", "")) if isinstance(item, dict) else ""
             raw_path = item.get("path") if isinstance(item, dict) else None
             if not validate_link_name(name) or not raw_path:
                 print(
-                    f"  [WARN] Skipping malformed corp_layer skill entry {item!r}: "
+                    f"  [WARN] Skipping malformed local_overlay skill entry {item!r}: "
                     "requires 'name' matching ^[a-z0-9][a-z0-9_-]*$ and a 'path'."
                 )
                 continue
@@ -376,18 +486,18 @@ def sync_global(
             optional = bool(item.get("optional", False))
             if not src_path.is_dir():
                 if not optional:
-                    print(f"  [WARN] Corp skill path missing: {src_path}")
+                    print(f"  [WARN] Overlay skill path missing: {src_path}")
                 continue
             statuses = [safe_symlink(src_path, td / name, dry_run=dry_run) for td in global_targets]
             prefix = "[DRY-RUN] " if dry_run else ""
             if any(s in ("created", "updated") for s in statuses):
-                print(f"  {prefix}[CORP LINKED] {name} -> {src_path}")
+                print(f"  {prefix}[OVERLAY LINKED] {name} -> {src_path}")
             elif all(s == "unchanged" for s in statuses):
-                print(f"  {prefix}[CORP OK] {name} (already linked)")
+                print(f"  {prefix}[OVERLAY OK] {name} (already linked)")
     else:
-        print("\n=== Off-Corp Environment Detected: Skipping corp-only symlinks ===")
+        print("\n=== Local Overlay Unmounted/Unconfigured: Skipping overlay symlinks ===")
         if not prune:
-            print("  Tip: Run with --prune to remove any dangling corp symlinks.")
+            print("  Tip: Run with --prune to remove any dangling overlay symlinks.")
 
     if sync_rules:
         sync_global_rules(manifest, dry_run=dry_run)
@@ -445,30 +555,50 @@ def ensure_git_exclude(project_root: Path, rel_dirs: list[str], dry_run: bool = 
 
 
 def _is_kit_managed_link(link: Path, manifest: dict[str, Any]) -> bool:
-    """True if link points into this kit's skills/ dir or the upstream cache (even if dangling)."""
+    """True if link points into kit skills/, upstream cache, or configured local overlay roots."""
     try:
         raw_target = Path(os.readlink(link))
     except OSError:
         return False
     if not raw_target.is_absolute():
         raw_target = link.parent / raw_target
-    target = Path(os.path.abspath(raw_target))
-    roots = [SKILLS_DIR, get_upstream_cache_dir(manifest)]
+    target_variants = {Path(os.path.abspath(raw_target))}
+    try:
+        target_variants.add(raw_target.resolve())
+    except OSError:
+        pass
+
+    roots: list[Path] = [SKILLS_DIR, get_upstream_cache_dir(manifest)]
+    overlay_cfg = manifest.get("local_overlay", {})
+    for mount_path in overlay_cfg.get("mount_check_paths", []):
+        if isinstance(mount_path, str) and mount_path.strip():
+            roots.append(Path(mount_path).expanduser())
+    single_mount = overlay_cfg.get("mount_check_path")
+    if isinstance(single_mount, str) and single_mount.strip():
+        roots.append(Path(single_mount).expanduser())
+    roots.extend(get_overlay_skill_map(manifest).values())
+
     for root in roots:
-        for candidate_root in {Path(os.path.abspath(root)), root.resolve()}:
-            if target == candidate_root or candidate_root in target.parents:
-                return True
+        root_variants = {Path(os.path.abspath(root))}
+        try:
+            root_variants.add(root.resolve())
+        except OSError:
+            pass
+        for target in target_variants:
+            for candidate_root in root_variants:
+                if target == candidate_root or candidate_root in target.parents:
+                    return True
     return False
 
 
-def detach_project_skills(
+def detach_skills_from_targets(
     manifest: dict[str, Any],
-    project_path: Path,
+    targets: list[Path],
     detach_skills: list[str],
+    *,
+    preserve_names: set[str] | None = None,
     dry_run: bool = False,
-) -> None:
-    project_root = project_path.resolve()
-    project_targets = get_project_targets(manifest, project_root)
+) -> int:
     detach_all = "all" in detach_skills
     invalid_names = [s for s in detach_skills if s != "all" and not validate_link_name(s)]
     if invalid_names:
@@ -476,12 +606,15 @@ def detach_project_skills(
             f"Error: Invalid skill name(s) for --detach: {', '.join(invalid_names)}. "
             "Must match ^[a-z0-9][a-z0-9_-]*$."
         )
+    protected = preserve_names or set()
     removed = 0
-    for pt in project_targets:
-        if not pt.exists():
+    for target_dir in targets:
+        if not target_dir.exists():
             continue
-        for entry in sorted(pt.iterdir()):
+        for entry in sorted(target_dir.iterdir()):
             if not entry.is_symlink() or not (detach_all or entry.name in detach_skills):
+                continue
+            if detach_all and entry.name in protected:
                 continue
             if detach_all and not _is_kit_managed_link(entry, manifest):
                 # 'all' only removes links this kit created; user-authored links stay.
@@ -495,37 +628,49 @@ def detach_project_skills(
             removed += 1
     if removed == 0:
         print("  [INFO] No matching JIT skill symlinks found to detach.")
+    return removed
 
 
-def sync_project(
+def detach_project_skills(
     manifest: dict[str, Any],
     project_path: Path,
+    detach_skills: list[str],
+    dry_run: bool = False,
+) -> None:
+    project_root = project_path.resolve()
+    project_targets = get_project_targets(manifest, project_root)
+    detach_skills_from_targets(manifest, project_targets, detach_skills, dry_run=dry_run)
+
+
+def sync_skills_to_targets(
+    manifest: dict[str, Any],
+    targets: list[Path],
     skills: list[str],
     packs: list[str],
+    *,
+    skill_paths: list[str] | None = None,
+    scope_label: str,
     dry_run: bool = False,
 ) -> None:
     requested: list[str] = []
     for s in skills:
-        if not validate_skill_name(s):
+        if not validate_link_name(s):
             sys.exit(
-                f"Error: Invalid skill name '{s}'. Skill names must match ^[a-z0-9-]+$."
+                f"Error: Invalid skill name '{s}'. Skill names must match ^[a-z0-9][a-z0-9_-]*$."
             )
         requested.append(s)
 
-    packs_cfg = manifest.get("packs", {})
-    for pack_name in packs:
-        if pack_name not in packs_cfg:
-            valid_packs = ", ".join(sorted(packs_cfg.keys()))
-            sys.exit(f"Error: Unknown pack '{pack_name}'. Valid packs: {valid_packs}")
-        pack = packs_cfg[pack_name]
-        requested.extend(pack.get("local_skills", []))
-        requested.extend(pack.get("upstream_skills", []))
+    requested.extend(expand_packs(manifest, packs))
 
     seen: set[str] = set()
     unique_skills = [s for s in requested if not (s in seen or seen.add(s))]
 
+    overlay_map = get_overlay_skill_map(manifest)
+    overlay_mounted = is_overlay_mounted(manifest)
     missing_skills: list[str] = []
+    missing_overlay_skills: list[str] = []
     resolved_pairs: list[tuple[str, Path]] = []
+
     for skill_name in unique_skills:
         src = resolve_skill_source(
             skill_name,
@@ -534,37 +679,69 @@ def sync_project(
             dry_run=dry_run,
         )
         if not src:
-            missing_skills.append(skill_name)
+            if skill_name in overlay_map and not overlay_mounted:
+                missing_overlay_skills.append(skill_name)
+            else:
+                missing_skills.append(skill_name)
         else:
             resolved_pairs.append((skill_name, src))
 
+    if skill_paths:
+        for link_name, path in parse_skill_paths(skill_paths):
+            if link_name not in seen:
+                seen.add(link_name)
+                resolved_pairs.append((link_name, path))
+
+    if missing_overlay_skills:
+        sys.exit(
+            "Error: Local overlay skill(s) require the overlay mount to be active (currently UNMOUNTED): "
+            f"{', '.join(missing_overlay_skills)}."
+        )
     if missing_skills:
         cache_dir = get_upstream_cache_dir(manifest)
         sys.exit(
-            f"Error: Skill(s) not found locally or in {cache_dir} (and could not be pulled from upstream): "
-            f"{', '.join(missing_skills)}."
+            f"Error: Skill(s) not found locally, in local overlay, or in {cache_dir} "
+            f"(and could not be pulled from upstream): {', '.join(missing_skills)}."
         )
 
-    project_root = project_path.resolve()
-    project_targets = get_project_targets(manifest, project_root)
     if not dry_run:
-        for pt in project_targets:
+        for pt in targets:
             pt.mkdir(parents=True, exist_ok=True)
 
-    rel_dirs = manifest.get("harnesses", {}).get(
-        "project_skill_targets",
-        [".gemini/skills", ".claude/skills", ".codex/skills", ".agents/skills"],
-    )
-    ensure_git_exclude(project_root, rel_dirs, dry_run=dry_run)
-
-    print(f"=== Bootstrapping Project JIT Skills in {project_root} ===")
+    print(f"=== Bootstrapping JIT Skills in {scope_label} ===")
     for skill_name, src in resolved_pairs:
-        statuses = [safe_symlink(src, pt / skill_name, dry_run=dry_run) for pt in project_targets]
+        statuses = [safe_symlink(src, pt / skill_name, dry_run=dry_run) for pt in targets]
         prefix = "[DRY-RUN] " if dry_run else ""
         if any(s in ("created", "updated") for s in statuses):
             print(f"  {prefix}[JIT LINKED] {skill_name} -> {src}")
         elif all(s == "unchanged" for s in statuses):
             print(f"  {prefix}[JIT OK] {skill_name} (already linked)")
+
+
+def sync_project(
+    manifest: dict[str, Any],
+    project_path: Path,
+    skills: list[str],
+    packs: list[str],
+    dry_run: bool = False,
+    skill_paths: list[str] | None = None,
+) -> None:
+    project_root = project_path.resolve()
+    project_targets = get_project_targets(manifest, project_root)
+    rel_dirs = manifest.get("harnesses", {}).get(
+        "project_skill_targets",
+        [".gemini/skills", ".claude/skills", ".codex/skills", ".agents/skills"],
+    )
+    sync_skills_to_targets(
+        manifest,
+        project_targets,
+        skills,
+        packs,
+        skill_paths=skill_paths,
+        scope_label=str(project_root),
+        dry_run=dry_run,
+    )
+    ensure_git_exclude(project_root, rel_dirs, dry_run=dry_run)
 
 
 def pull_upstream(manifest: dict[str, Any], dry_run: bool = False) -> None:
@@ -588,25 +765,84 @@ def pull_upstream(manifest: dict[str, Any], dry_run: bool = False) -> None:
         sys.exit(f"Error: Failed to pull upstream skills: {', '.join(failures)}")
 
 
+def print_inventory(manifest: dict[str, Any]) -> None:
+    """Print available packs and attachable skills across local, upstream, and overlay layers."""
+    overlay_mounted = is_overlay_mounted(manifest)
+    overlay_global = get_overlay_global_skills(manifest)
+    overlay_jit = get_overlay_jit_skills(manifest)
+    local_jit = manifest.get("clusters", {}).get("jit", {}).get("skills", [])
+    upstream_skills = [
+        s for src in manifest.get("upstream_sources", []) for s in src.get("skills", [])
+    ]
+
+    print("=================================================================")
+    print(" FDE Agent Kit — Available Packs & Attachable Skills")
+    print("=================================================================")
+    print(f"Local Overlay   : {'MOUNTED' if overlay_mounted else 'UNMOUNTED (or unconfigured)'}")
+
+    print("\nPacks (--pack <name>):")
+    for pack_name, cfg in sorted(manifest.get("packs", {}).items()):
+        local_cnt = len(cfg.get("local_skills", []))
+        up_cnt = len(cfg.get("upstream_skills", []))
+        ov_cnt = len(cfg.get("overlay_skills", []))
+        parts = []
+        if local_cnt:
+            parts.append(f"{local_cnt} local")
+        if up_cnt:
+            parts.append(f"{up_cnt} upstream")
+        if ov_cnt:
+            parts.append(f"{ov_cnt} overlay")
+        summary = ", ".join(parts) or "empty"
+        desc = cfg.get("description", "")
+        print(f"  - {pack_name:<18} ({summary}) — {desc}")
+
+    print(f"\nCluster 2 Local JIT Skills ({len(local_jit)}):")
+    print("  " + ", ".join(local_jit))
+
+    print(f"\nCluster 3 Upstream Skills ({len(upstream_skills)}):")
+    print("  " + ", ".join(upstream_skills))
+
+    if overlay_global:
+        print(f"\nCluster 4 Local Overlay Global Skills ({len(overlay_global)} — auto-linked via --fix):")
+        print("  " + ", ".join(sorted(overlay_global)))
+    if overlay_jit:
+        print(f"\nCluster 4 Local Overlay JIT Skills ({len(overlay_jit)} — attach via --skills or --pack):")
+        print("  " + ", ".join(sorted(overlay_jit)))
+
+
 def print_audit_report(manifest: dict[str, Any]) -> None:
-    corp_mounted = is_corp_mounted(manifest)
+    overlay_mounted = is_overlay_mounted(manifest)
     global_targets = get_global_targets(manifest)
     print("=================================================================")
     print(" FDE Agent Kit — Skill Symlink & Environment Audit")
     print("=================================================================")
     print(f"Repository Root : {REPO_ROOT}")
-    print(f"Corp Layer      : {'MOUNTED' if corp_mounted else 'OFF-CORP (unmounted or unconfigured)'}")
+    print(f"Local Overlay   : {'MOUNTED' if overlay_mounted else 'UNMOUNTED (or unconfigured)'}")
 
     core_skills = set(manifest.get("clusters", {}).get("core", {}).get("skills", []))
     jit_skills = set(manifest.get("clusters", {}).get("jit", {}).get("skills", []))
-    print(f"Repo Inventory  : {len(core_skills)} Global Core | {len(jit_skills)} Project JIT")
+    overlay_global = set(get_overlay_global_skills(manifest))
+    overlay_jit = set(get_overlay_jit_skills(manifest))
+    print(
+        f"Repo Inventory  : {len(core_skills)} Global Core | {len(jit_skills)} Project JIT | "
+        f"{len(overlay_global)} Overlay Global | {len(overlay_jit)} Overlay JIT"
+    )
 
     for target_dir in global_targets:
         valid, broken = audit_directory(target_dir)
         print(f"\nTarget Harness  : {target_dir}")
         print(f"  Active Skills ({len(valid)}):")
         for name, resolved in valid:
-            tag = "[CORE]" if name in core_skills else ("[JIT]" if name in jit_skills else "[EXT/CORP]")
+            if name in core_skills:
+                tag = "[CORE]"
+            elif name in jit_skills:
+                tag = "[JIT]"
+            elif name in overlay_global:
+                tag = "[OVERLAY]"
+            elif name in overlay_jit:
+                tag = "[OVL-JIT]"
+            else:
+                tag = "[EXT]"
             print(f"    - {name:<32} {tag:<10} -> {resolved}")
         if broken:
             print(f"  BROKEN Symlinks ({len(broken)}) — run with `--prune --fix` to clean:")
@@ -623,12 +859,12 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--fix",
         action="store_true",
-        help="Ensure all Global Core skills (and Corp skills when mounted) are symlinked.",
+        help="Ensure all Global Core skills (and mounted local overlay skills) are symlinked.",
     )
     parser.add_argument(
         "--prune",
         action="store_true",
-        help="Remove broken/dangling symlinks (e.g., corp links when off-corp).",
+        help="Remove broken/dangling symlinks (e.g., overlay links when unmounted).",
     )
     parser.add_argument(
         "--sync-rules",
@@ -636,27 +872,55 @@ def main(argv: list[str] | None = None) -> None:
         help="Symlink rules/AGENTS.md to ~/.gemini/GEMINI.md, ~/.claude/CLAUDE.md, and ~/.codex/AGENTS.md.",
     )
     parser.add_argument(
+        "--install-cli",
+        action="store_true",
+        help="Install ~/.local/bin/fde-sync symlink so sync_skills.py can be run from any workspace.",
+    )
+    parser.add_argument(
+        "--list",
+        action="store_true",
+        help="List all available packs and attachable skills (local, upstream, and local overlay).",
+    )
+    parser.add_argument(
         "--project",
         type=Path,
         help="Target project workspace path for Just-In-Time (JIT) skill attachment.",
     )
     parser.add_argument(
+        "--global",
+        dest="global_scope",
+        action="store_true",
+        help="Target global harness skill directories for on-demand --skills/--pack/--detach operations.",
+    )
+    parser.add_argument(
         "--skills",
         type=str,
         default="",
-        help="Comma-separated list of skills to JIT-link into --project.",
+        help="Comma-separated list of skills (local, upstream, or overlay) to attach.",
     )
     parser.add_argument(
         "--pack",
         type=str,
         default="",
-        help="Comma-separated pack names (adk, arch, devrel, audit) to JIT-link into --project.",
+        help="Comma-separated pack names (repo or local overlay packs) to attach.",
+    )
+    parser.add_argument(
+        "--skill-path",
+        type=str,
+        default="",
+        help="Comma-separated paths to ad-hoc skill directories ('/path/to/dir' or 'name=/path/to/dir').",
     )
     parser.add_argument(
         "--detach",
         type=str,
         default="",
-        help="Comma-separated skill names (or 'all') to detach from --project.",
+        help="Comma-separated skill names (or 'all') to detach from --project or --global.",
+    )
+    parser.add_argument(
+        "--detach-pack",
+        type=str,
+        default="",
+        help="Comma-separated pack names whose skills should be detached from --project or --global.",
     )
     parser.add_argument(
         "--pull-upstream",
@@ -672,10 +936,26 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     manifest = load_manifest()
 
-    if (args.skills or args.pack or args.detach) and not args.project:
-        sys.exit("Error: --skills, --pack, and --detach require --project <path>.")
+    has_attach_or_detach = bool(
+        args.skills or args.pack or args.skill_path or args.detach or args.detach_pack
+    )
+    if args.project and args.global_scope:
+        sys.exit("Error: --project and --global are mutually exclusive.")
+    if has_attach_or_detach and not (args.project or args.global_scope):
+        sys.exit(
+            "Error: --skills, --pack, --skill-path, --detach, and --detach-pack "
+            "require --project <path> or --global."
+        )
 
     did_action = False
+
+    if args.list:
+        print_inventory(manifest)
+        did_action = True
+
+    if args.install_cli:
+        install_cli_shim(dry_run=args.dry_run)
+        did_action = True
 
     if args.pull_upstream:
         pull_upstream(manifest, dry_run=args.dry_run)
@@ -696,24 +976,56 @@ def main(argv: list[str] | None = None) -> None:
         sync_global_rules(manifest, dry_run=args.dry_run)
         did_action = True
 
-    if args.project:
-        if args.detach:
-            detach_list = [s.strip() for s in args.detach.split(",") if s.strip()]
-            detach_project_skills(manifest, args.project, detach_list, dry_run=args.dry_run)
+    if args.project or args.global_scope:
+        detach_list = [s.strip() for s in args.detach.split(",") if s.strip()]
+        detach_packs = [p.strip() for p in args.detach_pack.split(",") if p.strip()]
+        if detach_packs:
+            detach_list.extend(expand_packs(manifest, detach_packs))
+
         skill_list = [s.strip() for s in args.skills.split(",") if s.strip()]
         pack_list = [p.strip() for p in args.pack.split(",") if p.strip()]
-        if not skill_list and not pack_list and not args.detach:
+        path_list = [p.strip() for p in args.skill_path.split(",") if p.strip()]
+
+        if not skill_list and not pack_list and not path_list and not detach_list:
             sys.exit(
-                "Error: Provide --skills <s1,s2>, --pack <pack>, or --detach <s1|all> with --project."
+                "Error: Provide --skills, --pack, --skill-path, --detach, or --detach-pack "
+                "with --project or --global."
             )
-        if skill_list or pack_list:
-            sync_project(
-                manifest,
-                args.project,
-                skill_list,
-                pack_list,
-                dry_run=args.dry_run,
-            )
+
+        if args.project:
+            if detach_list:
+                detach_project_skills(manifest, args.project, detach_list, dry_run=args.dry_run)
+            if skill_list or pack_list or path_list:
+                sync_project(
+                    manifest,
+                    args.project,
+                    skill_list,
+                    pack_list,
+                    dry_run=args.dry_run,
+                    skill_paths=path_list,
+                )
+        else:
+            global_targets = get_global_targets(manifest)
+            if detach_list:
+                protected = set(manifest.get("clusters", {}).get("core", {}).get("skills", []))
+                protected.update(get_overlay_global_skills(manifest))
+                detach_skills_from_targets(
+                    manifest,
+                    global_targets,
+                    detach_list,
+                    preserve_names=protected,
+                    dry_run=args.dry_run,
+                )
+            if skill_list or pack_list or path_list:
+                sync_skills_to_targets(
+                    manifest,
+                    global_targets,
+                    skill_list,
+                    pack_list,
+                    skill_paths=path_list,
+                    scope_label="global harnesses",
+                    dry_run=args.dry_run,
+                )
         did_action = True
 
     if not did_action:

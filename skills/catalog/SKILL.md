@@ -22,12 +22,20 @@ for d in ~/.gemini/config/skills ~/.gemini/skills ~/.claude/skills ~/.codex/skil
 done
 echo "Using ${SKILLS_HOME:?No global sync skill found - run sync_skills.py --fix from the fde-agent-kit clone}"
 
-# Attach JIT skills or a preset pack into the current project
+# Discover all available repo packs, local overlay packs, and attachable skills
+python3 "$SKILLS_HOME/sync/scripts/sync_skills.py" --list
+
+# Attach JIT skills or a preset pack (including local overlay packs) into the current project
 python3 "$SKILLS_HOME/sync/scripts/sync_skills.py" --project . --skills gcp-sovereign-arch,sdlc-and-portal
 python3 "$SKILLS_HOME/sync/scripts/sync_skills.py" --project . --pack arch
+
+# Or use the `fde-sync` CLI shim (installed via `--install-cli`) from any workspace
+fde-sync --list
+fde-sync --project . --pack arch
+fde-sync --global --pack arch   # when local workspace symlinks are unwanted
 ```
 
-`sync_skills.py` resolves its own symlink back to the `fde-agent-kit` clone (it walks up to `skills.manifest.json`), so every harness path above runs the same canonical script.
+`sync_skills.py` resolves its own symlink back to the `fde-agent-kit` clone (it walks up to `skills.manifest.json` and merges any local `skills.manifest.local.json` overlay), so every harness path and `fde-sync` runs the same canonical script.
 
 ---
 
@@ -38,7 +46,7 @@ python3 "$SKILLS_HOME/sync/scripts/sync_skills.py" --project . --pack arch
 | Skill | Primary Trigger | Core Deliverable / Gate |
 | :--- | :--- | :--- |
 | `catalog` | Task routing, JIT skill discovery, OKF v0.2 indexing | Recommends `--skills` / `--pack` or compiles `INDEX.okf.md` |
-| `sync` | Auditing symlinks, corp/off-corp switching, JIT linking | Runs `sync_skills.py` (`--fix`, `--prune`, `--project`, `--detach`) |
+| `sync` | Auditing symlinks, local overlay switching, JIT linking | Runs `sync_skills.py` (`--fix`, `--prune`, `--project`, `--detach`) |
 | `idea-refine` | Vague concept needing 5–8 divergent lenses + convergence | `docs/ideas/<name>.md` with a **Not Doing** list |
 | `grill-and-spec` | Socratic pre-flight (`>=95%` confidence) -> Capability Map -> Spec | `docs/specs/<feature>.md` + vertical-slice Milestone DAG |
 | `code-review-and-quality` | Pre-merge 5-axis code review & mutation check | Severity-labeled review report (`Critical:`, `Required:`, `Nit:`) |
@@ -87,7 +95,7 @@ Attach any of these into the current workspace via `python3 "$SKILLS_HOME/sync/s
 | "Record why we chose Spanner over AlloyDB" | Attach `documentation-and-adrs` | Single architectural decision record (MADR) or API docstring, not a multi-file customer portal. |
 | "Draft a PRD/Executive Readout and package the docs into a single HTML file" | Attach `sdlc-and-portal` | Covers SDLC deliverable templates (`prd`, `design-doc`, `exec-readout`) and `compile_portal.py`. |
 | "Build a hands-on workshop for the customer" | Attach `--pack devrel` | Bundles `codelab`, `sdlc-and-portal`, `google-oss`, and `image-gen` together. |
-| "Why are my skills missing after switching networks?" | `sync` | Symlink health and corp overlays are `sync`'s job; `catalog` only routes. |
+| "Why are my skills missing after switching machines or mounts?" | `sync` | Symlink health and local overlays are `sync`'s job; `catalog` only routes. |
 
 If a request spans two rows (for example, "refine this idea and then spec it"), run the skills in sequence and hand off explicitly rather than blending them.
 

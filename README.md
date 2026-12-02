@@ -2,7 +2,7 @@
 
 A portable, multi-harness monorepo of production-grade Agent Skills, deterministic verification scripts, and Just-In-Time (JIT) workspace synchronization tools built for Google Antigravity, Gemini CLI, Claude Code, and OpenAI Codex.
 
-Designed around **progressive disclosure** and **corp / off-corp resilience**, `fde-agent-kit` keeps your global context window lean (8 core meta-skills) while letting you JIT-attach heavy domain packs (Sovereign Cloud/Terraform, ADK Agent Ops, Interactive HTML Portals, Gemini Image Gen, Codelabs) into any project workspace on demand.
+Designed around **progressive disclosure** and **multi-environment portability**, `fde-agent-kit` keeps your global context window lean (8 core meta-skills) while letting you JIT-attach heavy domain packs (Sovereign Cloud/Terraform, ADK Agent Ops, Interactive HTML Portals, Gemini Image Gen, Codelabs) into any project workspace on demand.
 
 ---
 
@@ -13,7 +13,7 @@ flowchart TD
     subgraph Sources["1. Skill & Rule Sources"]
         Core["Cluster 1: Global Core (8 Skills)"]
         Rules["Cluster 5: Operating Rules (AGENTS.md)"]
-        Corp["Cluster 4: Corp Overlay (Optional)"]
+        Overlay["Cluster 4: Local Overlay (Optional)"]
         JIT["Cluster 2: Project JIT (9 Skills)"]
         Packs["Cluster 3: Upstream Packs (npx auto-sync)"]
     end
@@ -28,7 +28,7 @@ flowchart TD
 
     Core --> Engine
     Rules --> Engine
-    Corp -.->|"when mounted"| Engine
+    Overlay -.->|"when mounted"| Engine
     JIT --> Engine
     Packs --> Engine
 
@@ -46,7 +46,7 @@ flowchart TD
 | **Project JIT Skills** | `--project <dir>` | `<dir>/.gemini/skills`, `<dir>/.claude/skills`, `<dir>/.codex/skills`, and `<dir>/.agents/skills` (auto-excluded in `.git/info/exclude`) |
 | **Upstream Pack Cache** | `--pack <adk\|audit>` | `~/.cache/fde-agent-kit/upstream/skills` (auto-fetched on demand via `npx skills`) |
 
-- **Global Core & Corp Overlay:** Running `--fix` symlinks all 8 Cluster 1 Core skills into every global assistant directory, and automatically attaches Cluster 4 Corp skills when configured in `skills.manifest.local.json` and mounted on disk.
+- **Global Core & Local Overlay:** Running `--fix` symlinks all 8 Cluster 1 Core skills into every global assistant directory, and automatically attaches Cluster 4 Local Overlay skills when configured in `skills.manifest.local.json` and mounted on disk.
 - **On-Demand Project Attachment:** Running `--project` attaches Cluster 2 domain skills or Cluster 3 preset packs into a single project workspace without polluting global context or customer Git status.
 
 ### Cluster 1: Global Core Skills (Always Active Everywhere)
@@ -92,37 +92,41 @@ Attach on demand from any directory via `python3 ~/.gemini/config/skills/sync/sc
 > **Note on Installation Modes:** Use `sync_skills.py --fix` as the canonical multi-harness installer so only the 8 Global Core skills load globally while Cluster 2 stays JIT. (Root `plugin.json` is provided only for full-bundle Marketplace inspection; do not install both simultaneously.)
 
 ```bash
-# 1. Audit current global symlinks and corp/off-corp status (read-only)
+# 1. Audit current global symlinks and local overlay status (read-only)
 python3 scripts/sync_skills.py
 
 # 2. Preview, then link all 8 Global Core skills, sync global AGENTS.md rules,
-#    auto-link Corp skills if configured, and prune dead links
-python3 scripts/sync_skills.py --fix --prune --sync-rules --dry-run
-python3 scripts/sync_skills.py --fix --prune --sync-rules
+#    install the `fde-sync` CLI shim, auto-link mounted overlay skills, and prune dead links
+python3 scripts/sync_skills.py --fix --prune --sync-rules --install-cli --dry-run
+python3 scripts/sync_skills.py --fix --prune --sync-rules --install-cli
 
-# 3. JIT-attach the Sovereign Architecture pack into a customer project workspace
-#    (any global target works, e.g. ~/.claude/skills/sync/scripts/sync_skills.py)
-python3 ~/.gemini/config/skills/sync/scripts/sync_skills.py --project /path/to/customer-poc --pack arch
+# 3. Inspect available packs and attachable skills (including any local overlay packs)
+fde-sync --list
 
-# 4. Detach JIT skills from the project when the engagement ends
-python3 ~/.gemini/config/skills/sync/scripts/sync_skills.py --project /path/to/customer-poc --detach all
+# 4. JIT-attach a pack into a customer project workspace (or use --global when local symlinks are unwanted)
+fde-sync --project /path/to/customer-poc --pack arch
+fde-sync --project /path/to/customer-poc --skill-path /path/to/any/skill
 
-# 5. Pre-fetch or refresh the pinned Cluster 3 upstream skills into the cache
-python3 scripts/sync_skills.py --pull-upstream
+# 5. Detach JIT skills or a pack when the engagement ends
+fde-sync --project /path/to/customer-poc --detach-pack arch
+fde-sync --project /path/to/customer-poc --detach all
+
+# 6. Pre-fetch or refresh the pinned Cluster 3 upstream skills into the cache
+fde-sync --pull-upstream
 ```
 
 Requirements: Python 3.10+ with no third-party packages. Node.js (`npx`) is needed only for Cluster 3 upstream packs.
 
-### Corp Overlay (Cluster 4, Optional)
+### Local Overlay (Cluster 4, Optional)
 
-Corp-only skills never live in this repository. To enable them on a corp workstation, copy the example overlay and point it at your mounted skill directories:
+Private or workstation-specific skills never live in this repository. To enable always-on overlay skills and on-demand overlay JIT packs on a specific workstation, copy the example overlay and point it at your mounted skill directories:
 
 ```bash
 cp skills.manifest.local.example.json skills.manifest.local.json   # gitignored
-python3 scripts/sync_skills.py --fix
+python3 scripts/sync_skills.py --fix --install-cli
 ```
 
-The overlay merges into the `corp_layer` block of the manifest. Corp skills are linked only when one of the configured mount paths exists, and `--prune` removes their dangling links when you are off-corp. Set the `FDE_LOCAL_MANIFEST` environment variable to load an overlay from a different location.
+The overlay merges both the local overlay layer (global skills for always-on linking plus on-demand JIT skills) and local-only preset packs into the manifest. Global overlay skills link only when a configured mount path exists, while running `--prune` removes dangling links when unmounted and `fde-sync --list` shows every available pack from any workspace. Set `FDE_LOCAL_MANIFEST` to load an overlay from another path.
 
 ### Upstream Pinning (Cluster 3)
 

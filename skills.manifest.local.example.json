@@ -1,26 +1,42 @@
 {
-  "corp_layer": {
+  "local_overlay": {
     "mount_check_paths": [
-      "/path/to/corp/mount/root",
-      "/Volumes/corp/mount/root"
+      "/path/to/local/overlay/root",
+      "/Volumes/local/overlay/root"
     ],
     "skills": [
       {
-        "name": "gdocs",
-        "path": "/path/to/corp/mount/root/skills/gdocs"
+        "name": "custom_docs",
+        "path": "/path/to/local/overlay/root/skills/custom_docs"
       },
       {
-        "name": "gdrive",
-        "path": "/path/to/corp/mount/root/skills/gdrive"
+        "name": "custom_drive",
+        "path": "/path/to/local/overlay/root/skills/custom_drive"
       },
       {
-        "name": "gsheets",
-        "path": "/path/to/corp/mount/root/skills/gsheets"
+        "name": "custom_sheets",
+        "path": "/path/to/local/overlay/root/skills/custom_sheets"
       },
       {
-        "name": "gslides",
-        "path": "/path/to/corp/mount/root/skills/gslides"
+        "name": "custom_slides",
+        "path": "/path/to/local/overlay/root/skills/custom_slides"
+      }
+    ],
+    "jit_skills": [
+      {
+        "name": "team_domain_suite",
+        "path": "/path/to/local/overlay/root/skills/team_domain_suite"
       }
     ]
+  },
+  "packs": {
+    "overlay-example": {
+      "description": "Example local overlay JIT pack loaded on demand via --pack overlay-example",
+      "local_skills": [],
+      "upstream_skills": [],
+      "overlay_skills": [
+        "team_domain_suite"
+      ]
+    }
   }
 }

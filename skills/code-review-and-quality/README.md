@@ -5,7 +5,7 @@
 
 ## Cluster & Context Budget Rationale
 - **Cluster:** Cluster 1 — Global Core (Always Active Everywhere) & included in `--pack audit`
-- **Why Global Core:** Code review across Correctness, Readability, Architecture, Security, and Performance applies to every code change on-corp and off-corp, including workspaces where no dedicated code-review tooling or reviewer agent is available.
+- **Why Global Core:** Code review across Correctness, Readability, Architecture, Security, and Performance applies to every code change across every environment, including workspaces where no dedicated code-review tooling or reviewer agent is available.
 
 ## Directory Contents
 - [`SKILL.md`](SKILL.md): Agent-facing 5-axis review protocol, structural remedies, mutation check, and severity labels.

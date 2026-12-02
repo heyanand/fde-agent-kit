@@ -173,28 +173,28 @@ class TestSyncSkills(_QuietStdout):
             with self.assertRaises(SystemExit):
                 sync_skills.sync_project(manifest, proj, skills=["nonexistent-skill"], packs=[])
 
-    def test_cli_fix_links_underscore_corp_skills_and_rejects_traversal(self) -> None:
-        """Corp overlay names like fde_charter must link; '../x' and '.hidden' must not."""
+    def test_cli_fix_links_underscore_overlay_skills_and_rejects_traversal(self) -> None:
+        """Overlay names like team_charter must link; '../x' and '.hidden' must not."""
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             home = tmp_path / "home"
             home.mkdir()
-            corp_root = tmp_path / "corp-mount"
-            for name in ("fde_charter", "ai_native_sdlc", "x", ".hidden"):
-                d = corp_root / "skills" / name
+            overlay_root = tmp_path / "overlay-mount"
+            for name in ("team_charter", "custom_sdlc", "x", ".hidden"):
+                d = overlay_root / "skills" / name
                 d.mkdir(parents=True)
                 (d / "SKILL.md").write_text(f"---\nname: {name}\n---\n", encoding="utf-8")
             overlay = tmp_path / "overlay.json"
             overlay.write_text(
                 json.dumps(
                     {
-                        "corp_layer": {
-                            "mount_check_paths": [str(corp_root)],
+                        "local_overlay": {
+                            "mount_check_paths": [str(overlay_root)],
                             "skills": [
-                                {"name": n, "path": str(corp_root / "skills" / p)}
+                                {"name": n, "path": str(overlay_root / "skills" / p)}
                                 for n, p in (
-                                    ("fde_charter", "fde_charter"),
-                                    ("ai_native_sdlc", "ai_native_sdlc"),
+                                    ("team_charter", "team_charter"),
+                                    ("custom_sdlc", "custom_sdlc"),
                                     ("../x", "x"),
                                     (".hidden", ".hidden"),
                                 )
@@ -214,26 +214,160 @@ class TestSyncSkills(_QuietStdout):
 
             targets = [home / ".gemini" / "config" / "skills", home / ".claude" / "skills"]
             for target in targets:
-                for name in ("fde_charter", "ai_native_sdlc"):
+                for name in ("team_charter", "custom_sdlc"):
                     with self.subTest(target=str(target), skill=name):
                         link = target / name
                         self.assertTrue(link.is_symlink(), proc.stdout)
-                        self.assertEqual(link.resolve(), (corp_root / "skills" / name).resolve())
+                        self.assertEqual(link.resolve(), (overlay_root / "skills" / name).resolve())
                 with self.subTest(target=str(target), skill="rejected"):
                     self.assertFalse((target / ".hidden").exists())
                     self.assertFalse((target.parent / "x").exists())
             self.assertFalse(any(home.rglob("x")), "traversal entry escaped the target dir")
 
-            # Off-corp: once the mount disappears, --prune removes the dangling corp links.
-            shutil.rmtree(corp_root)
+            # Unmounted: once the mount disappears, --prune removes the dangling overlay links.
+            shutil.rmtree(overlay_root)
             proc = subprocess.run(
                 [sys.executable, script, "--prune"],
                 env=env, capture_output=True, text=True, check=False, timeout=120,
             )
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             for target in targets:
-                self.assertFalse((target / "fde_charter").is_symlink(), proc.stdout)
+                self.assertFalse((target / "team_charter").is_symlink(), proc.stdout)
                 self.assertTrue((target / "verify").is_symlink())
+
+    def test_overlay_jit_packs_skill_paths_global_attach_and_cli_shim(self) -> None:
+        """Overlay JIT skills/packs, --skill-path, --global attach/detach, --list, and --install-cli."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            home = tmp_path / "home"
+            home.mkdir()
+            overlay_root = tmp_path / "overlay-mount"
+            for name in ("custom_docs", "team_scope", "team-security", "adhoc_tool"):
+                d = overlay_root / "skills" / name
+                d.mkdir(parents=True)
+                (d / "SKILL.md").write_text(f"---\nname: {name}\n---\n", encoding="utf-8")
+
+            overlay = tmp_path / "overlay.json"
+            overlay.write_text(
+                json.dumps(
+                    {
+                        "local_overlay": {
+                            "mount_check_paths": [str(overlay_root)],
+                            "skills": [
+                                {"name": "custom_docs", "path": str(overlay_root / "skills" / "custom_docs")},
+                            ],
+                            "jit_skills": [
+                                {"name": "team_scope", "path": str(overlay_root / "skills" / "team_scope")},
+                                {"name": "team-security", "path": str(overlay_root / "skills" / "team-security")},
+                            ],
+                        },
+                        "packs": {
+                            "team-overlay": {
+                                "description": "Local overlay team pack",
+                                "local_skills": ["verify"],
+                                "upstream_skills": [],
+                                "overlay_skills": ["team_scope", "team-security"],
+                            }
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            env = {**os.environ, "HOME": str(home), "FDE_LOCAL_MANIFEST": str(overlay)}
+            script = str(SKILLS_DIR / "sync" / "scripts" / "sync_skills.py")
+
+            # 1. --list reports both repo and local overlay packs & skills
+            proc = subprocess.run(
+                [sys.executable, script, "--list"],
+                env=env, capture_output=True, text=True, check=False, timeout=120,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertIn("team-overlay", proc.stdout)
+            self.assertIn("team_scope", proc.stdout)
+            self.assertIn("team-security", proc.stdout)
+
+            # 2. --install-cli creates ~/.local/bin/fde-sync -> scripts/sync_skills.py
+            proc = subprocess.run(
+                [sys.executable, script, "--install-cli"],
+                env=env, capture_output=True, text=True, check=False, timeout=120,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            shim = home / ".local" / "bin" / "fde-sync"
+            self.assertTrue(shim.is_symlink())
+            self.assertEqual(shim.resolve(), (REPO_ROOT / "scripts" / "sync_skills.py").resolve())
+
+            # 3. Project JIT attach with overlay pack + ad-hoc --skill-path
+            proj = tmp_path / "workspace"
+            (proj / ".git" / "info").mkdir(parents=True)
+            adhoc_dir = overlay_root / "skills" / "adhoc_tool"
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    script,
+                    "--project",
+                    str(proj),
+                    "--pack",
+                    "team-overlay",
+                    "--skill-path",
+                    f"custom_alias={adhoc_dir}",
+                ],
+                env=env, capture_output=True, text=True, check=False, timeout=120,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            for skill in ("verify", "team_scope", "team-security", "custom_alias"):
+                self.assertTrue((proj / ".gemini" / "skills" / skill).is_symlink(), skill)
+                self.assertTrue((proj / ".codex" / "skills" / skill).is_symlink(), skill)
+
+            # --detach-pack removes pack skills; custom_alias remains until --detach all
+            proc = subprocess.run(
+                [sys.executable, script, "--project", str(proj), "--detach-pack", "team-overlay"],
+                env=env, capture_output=True, text=True, check=False, timeout=120,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertFalse((proj / ".gemini" / "skills" / "team_scope").exists())
+            self.assertTrue((proj / ".gemini" / "skills" / "custom_alias").is_symlink())
+
+            # --detach all removes remaining kit/overlay-managed symlinks
+            proc = subprocess.run(
+                [sys.executable, script, "--project", str(proj), "--detach", "all"],
+                env=env, capture_output=True, text=True, check=False, timeout=120,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertFalse((proj / ".gemini" / "skills" / "custom_alias").exists())
+
+            # 4. --fix + --global --pack team-overlay + --global --detach all preserves Core & Global Overlay
+            proc = subprocess.run(
+                [sys.executable, script, "--fix"],
+                env=env, capture_output=True, text=True, check=False, timeout=120,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            proc = subprocess.run(
+                [sys.executable, script, "--global", "--pack", "team-overlay"],
+                env=env, capture_output=True, text=True, check=False, timeout=120,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            g_dir = home / ".gemini" / "config" / "skills"
+            self.assertTrue((g_dir / "team_scope").is_symlink())
+            self.assertTrue((g_dir / "team-security").is_symlink())
+
+            proc = subprocess.run(
+                [sys.executable, script, "--global", "--detach", "all"],
+                env=env, capture_output=True, text=True, check=False, timeout=120,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertFalse((g_dir / "team_scope").exists())
+            self.assertFalse((g_dir / "team-security").exists())
+            self.assertTrue((g_dir / "verify").is_symlink(), "Core skill must be preserved")
+            self.assertTrue((g_dir / "custom_docs").is_symlink(), "Global overlay skill must be preserved")
+
+            # 5. Unmounted error message when requesting an overlay JIT pack while unmounted
+            shutil.rmtree(overlay_root)
+            proc = subprocess.run(
+                [sys.executable, script, "--project", str(proj), "--pack", "team-overlay"],
+                env=env, capture_output=True, text=True, check=False, timeout=120,
+            )
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("UNMOUNTED", proc.stderr)
 
 
 class TestDistillSession(_QuietStdout):
@@ -654,16 +788,18 @@ class TestSkillInventoryAndManifest(unittest.TestCase):
     def test_example_overlay_merges_with_placeholder_paths_only(self) -> None:
         example = REPO_ROOT / "skills.manifest.local.example.json"
         manifest = sync_skills.load_manifest(local_override_path=example)
-        corp = manifest["corp_layer"]
+        overlay = manifest["local_overlay"]
         # Keys from the base manifest survive the shallow merge.
-        self.assertEqual(corp["local_override_file"], "skills.manifest.local.json")
-        self.assertTrue(corp["skills"], "example overlay should demonstrate corp skills")
-        for entry in corp["skills"]:
+        self.assertEqual(overlay["local_override_file"], "skills.manifest.local.json")
+        self.assertTrue(overlay["skills"], "example overlay should demonstrate overlay skills")
+        self.assertTrue(overlay["jit_skills"], "example overlay should demonstrate overlay jit_skills")
+        self.assertIn("overlay-example", manifest["packs"])
+        for entry in (*overlay["skills"], *overlay["jit_skills"]):
             with self.subTest(skill=entry.get("name")):
-                self.assertTrue(sync_skills.validate_skill_name(entry["name"]))
+                self.assertTrue(sync_skills.validate_link_name(entry["name"]))
                 self.assertTrue(entry["path"].startswith("/path/to/"), entry["path"])
         # Placeholder mount paths must never resolve on a real machine.
-        self.assertFalse(sync_skills.is_corp_mounted(manifest))
+        self.assertFalse(sync_skills.is_overlay_mounted(manifest))
 
     def test_plugin_json_metadata_is_consistent(self) -> None:
         plugin = _read_json("plugin.json")
@@ -827,6 +963,9 @@ _INTERNAL_TERMS_RE = re.compile(
             "bla" + "ze",
             "mo" + "ma",
             "bug" + "anizer",
+            r"\b" + "co" + "rp\b",
+            "off-" + "co" + "rp",
+            "on-" + "co" + "rp",
             r"\b" + "b" + r"/[0-9]{6,}",
             r"\b" + "cl" + r"/[0-9]{6,}",
         )
@@ -882,7 +1021,7 @@ class TestRepoSanitization(unittest.TestCase):
                     leaks.append(f"{rel}:{lineno}: '{m.group(0)}'")
         self.assertEqual(leaks, [], "Internal identifiers found:\n" + "\n".join(leaks))
 
-    def test_local_corp_overlay_is_gitignored(self) -> None:
+    def test_local_overlay_is_gitignored(self) -> None:
         gitignore = (REPO_ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
         self.assertIn("skills.manifest.local.json", [ln.strip() for ln in gitignore])
         self.assertNotIn("skills.manifest.local.json", _publishable_files())
@@ -894,6 +1033,7 @@ class TestRepoSanitization(unittest.TestCase):
             "built for " + "Jet" + "ski",
             "run " + "bla" + "ze build",
             "see " + "b" + "/123456789",
+            "off-" + "co" + "rp workstation",
         ]
         for sample in samples:
             with self.subTest(sample=sample):

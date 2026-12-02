@@ -124,9 +124,10 @@
       ]
     }
   ],
-  "corp_layer": {
+  "local_overlay": {
     "local_override_file": "skills.manifest.local.json",
     "mount_check_paths": [],
-    "skills": []
+    "skills": [],
+    "jit_skills": []
   }
 }

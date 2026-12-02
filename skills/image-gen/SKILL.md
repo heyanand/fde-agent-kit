@@ -46,7 +46,7 @@ Wraps `<skill-dir>/scripts/image_gen.py` to generate consistent visual assets vi
 
 ### Authentication Modes
 - **Mode A — Gemini API Key:** Set `export GEMINI_API_KEY="your-key"` (sent in the `x-goog-api-key` request header, never in URL query parameters).
-- **Mode B — Vertex AI / Agent Platform ADC (On-Corp / Cloud Workstation):** Set `export GOOGLE_CLOUD_PROJECT="your-gcp-project"` and optional `export GOOGLE_CLOUD_LOCATION="global"` (defaults to `global`, routing to `https://aiplatform.googleapis.com/v1/projects/{project}/locations/global/...`; regional values such as `us-central1` route to `https://{location}-aiplatform.googleapis.com/...`). Uses `GOOGLE_OAUTH_ACCESS_TOKEN` or `gcloud auth print-access-token`.
+- **Mode B — Vertex AI / Agent Platform ADC (Cloud Workstation / GCP):** Set `export GOOGLE_CLOUD_PROJECT="your-gcp-project"` and optional `export GOOGLE_CLOUD_LOCATION="global"` (defaults to `global`, routing to `https://aiplatform.googleapis.com/v1/projects/{project}/locations/global/...`; regional values such as `us-central1` route to `https://{location}-aiplatform.googleapis.com/...`). Uses `GOOGLE_OAUTH_ACCESS_TOKEN` or `gcloud auth print-access-token`.
 
 ---
 

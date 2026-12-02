@@ -134,7 +134,7 @@ resource "google_access_context_manager_service_perimeter" "sovereign_ai_perimet
     ingress_policies {
       ingress_from {
         identities   = ["serviceAccount:${var.gateway_sa_email}"]
-        access_levels = [var.corp_access_level_name]
+        access_levels = [var.trusted_access_level_name]
       }
       ingress_to {
         resources = ["*"]

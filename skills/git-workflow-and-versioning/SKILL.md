@@ -151,6 +151,6 @@ For any repository, CLI, or skill kit with downstream consumers:
 
 - [ ] Each commit represents one logical, tested change with a Conventional Commit message explaining *why*
 - [ ] Staged diff passed the secret-scanning regex check with zero matches
-- [ ] `.gitignore` excludes secrets, local corp overlays, and build artifacts
+- [ ] `.gitignore` excludes secrets, local overlays, and build artifacts
 - [ ] Multi-file edits conclude with the 3-part Scope Summary
 - [ ] User-facing changes include an updated `CHANGELOG.md` entry and appropriate SemVer classification
