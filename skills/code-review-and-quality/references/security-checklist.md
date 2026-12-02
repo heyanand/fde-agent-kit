@@ -13,7 +13,7 @@ Quick reference for application, cloud infrastructure, and AI agent security. Us
 
 - [ ] No secrets in code (`git diff --cached -i -G'(password|secret|api[_-]?key|token|PRIVATE KEY)' --name-only` prints no files, or every listed file was inspected)
 - [ ] API keys passed via HTTP headers (`x-goog-api-key`, `Authorization: Bearer`), never in URL query strings (`?key=`)
-- [ ] `.gitignore` covers `.env`, `.env.*`, `*.pem`, `*.key`, and local corp overlays (`skills.manifest.local.json`)
+- [ ] `.gitignore` covers `.env`, `.env.*`, `*.pem`, `*.key`, and local overlays (`skills.manifest.local.json`)
 
 ## Authentication & Authorization
 

@@ -5,7 +5,7 @@
 
 ## Cluster & Context Budget Rationale
 - **Cluster:** Cluster 1 — Global Core (Always Active Everywhere)
-- **Why Global Core:** Ideation and assumption stress-testing happen across every repository and off-corp workspace before any domain stack is chosen. Keeping `idea-refine` in Global Core ensures structured divergent-to-convergent thinking is always available prior to `grill-and-spec`.
+- **Why Global Core:** Ideation and assumption stress-testing happen across every repository and workspace before any domain stack is chosen. Keeping `idea-refine` in Global Core ensures structured divergent-to-convergent thinking is always available prior to `grill-and-spec`.
 
 ## Directory Contents
 - [`SKILL.md`](SKILL.md): Agent-facing 3-phase ideation protocol (`Understand & Expand` -> `Evaluate & Converge` -> `Sharpen & Ship`).

@@ -5,7 +5,7 @@
 
 ## Cluster & Context Budget Rationale
 - **Cluster:** Cluster 2 — Project-Scoped JIT Domain Skill (Included in `--pack arch` and `--pack devrel`)
-- **Why Project JIT:** Attached on demand when generating conceptual architecture illustrations, README hero banners, executive infographics, or app icons from the CLI across corp and off-corp environments.
+- **Why Project JIT:** Attached on demand when generating conceptual architecture illustrations, README hero banners, executive infographics, or app icons from the CLI across any workstation or cloud environment.
 
 ## Directory Contents
 - [`SKILL.md`](SKILL.md): Agent-facing art direction presets (`arch`, `hero`, `infographic`, `icon`), model families, and prompt engineering rules.

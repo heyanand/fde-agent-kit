@@ -22,4 +22,4 @@ All submissions, including submissions by project members, require review. We us
 ### Pre-Submission Checklist
 1. Ensure every new source file carries the standard 13-line Apache-2.0 license header.
 2. Run the project's test suite and static verification checks before opening a PR.
-3. Ensure zero internal corporate URLs, hostnames, or credentials appear in the diff.
+3. Ensure zero private internal URLs, hostnames, or credentials appear in the diff.
